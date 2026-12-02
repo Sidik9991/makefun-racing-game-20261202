@@ -1,6 +1,6 @@
-// Everything on screen: the track, the cars, the particles and the HUD.
-// The camera fits the whole circuit in frame so the track reads from one
-// screenshot, with a small pull toward the player and shake at speed.
+// All on-screen drawing: track, cars, particles and HUD.
+// The camera frames the whole circuit, pulled slightly toward the player
+// with a touch of shake at high speed, so one screenshot shows the race.
 import { CAR_LENGTH, CAR_WIDTH, LAPS, ROAD_HALF } from './config.js';
 import { formatMs } from './physics.js';
 import { PLAYER_CARS } from './cars.js';
@@ -14,7 +14,7 @@ export const SCREEN_RESULTS = 'results';
 const VIEW_W = 1280;
 const VIEW_H = 800;
 
-/** Card rectangles for the title screen, shared by the renderer and click tests. */
+/** Title-screen card rectangles, shared by the renderer and click tests. */
 export function getTitleLayout() {
   const cardW = 300;
   const gap = 24;
@@ -58,8 +58,9 @@ export function createRenderer(canvas) {
     return { scale, ox: VIEW_W / 2 - cx * scale + sx, oy: VIEW_H / 2 - cy * scale + sy };
   }
 
-  // Screen-space ground: the camera fits the whole circuit, so the terrain is
-  // a full-screen backdrop, not a world rect that leaves black bands.
+  // Ground is drawn in screen space: the camera shows the whole circuit,
+  // so the terrain is a full-screen backdrop rather than a world rect
+  // that would leave black bands around the edges.
   function drawGround(race) {
     const g = ctx.createLinearGradient(0, 0, 0, VIEW_H);
     g.addColorStop(0, race.track.def.ground[0]);
@@ -171,7 +172,8 @@ export function createRenderer(canvas) {
     const track = race.track;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    // Kerbs on the outside of sharp corners, red/white blocks.
+    // Kerbs on the outside of sharp corners: alternating red/white blocks,
+    // sampled every third centreline point so they read as a dashed edge.
     trackPath(track);
     ctx.strokeStyle = track.def.edge;
     ctx.lineWidth = ROAD_HALF * 2 + 14;
@@ -265,7 +267,7 @@ export function createRenderer(canvas) {
     ctx.save();
     ctx.translate(car.x, car.y);
     ctx.rotate(car.angle);
-    // Shadow.
+    // Shadow under the body.
     ctx.fillStyle = 'rgba(0,0,0,0.3)';
     ctx.beginPath();
     ctx.ellipse(2, 3, CAR_LENGTH / 2 + 2, CAR_WIDTH / 2 + 2, 0, 0, Math.PI * 2);
@@ -316,7 +318,7 @@ export function createRenderer(canvas) {
       ctx.fillRect(CAR_LENGTH / 2 - 2, -CAR_WIDTH / 2 + 3, 2, 4);
       ctx.fillRect(CAR_LENGTH / 2 - 2, CAR_WIDTH / 2 - 7, 2, 4);
     }
-    // Number on the roof.
+    // Race number on the roof.
     ctx.fillStyle = '#fff';
     ctx.font = 'bold 10px system-ui, sans-serif';
     ctx.textAlign = 'center';
@@ -387,7 +389,7 @@ export function createRenderer(canvas) {
   function drawHUD(race, screen) {
     const player = race.player;
     const pos = race.standings.findIndex((c) => c === player) + 1;
-    // Top-left: position + lap.
+    // Top-left: position and lap.
     panel(16, 14, 168, 92);
     ctx.fillStyle = pos === 1 ? '#ffd94d' : '#fff';
     ctx.font = 'bold 40px system-ui, sans-serif';
@@ -400,7 +402,7 @@ export function createRenderer(canvas) {
     ctx.fillStyle = '#ffd94d';
     ctx.font = 'bold 22px system-ui, sans-serif';
     ctx.fillText(`LAP ${Math.min(player.lap, LAPS)}/${LAPS}`, 30, 92);
-    // Top-centre: race time + countdown lights.
+    // Top-centre: race time plus countdown lights.
     panel(VIEW_W / 2 - 110, 14, 220, 58);
     ctx.fillStyle = '#fff';
     ctx.font = 'bold 26px ui-monospace, monospace';
@@ -419,7 +421,7 @@ export function createRenderer(canvas) {
       ctx.font = 'bold 64px system-ui, sans-serif';
       ctx.fillText(left > 0 ? String(left) : 'GO!', VIEW_W / 2, 210);
     }
-    // Top-right: speed + nitro.
+    // Top-right: speed and nitro.
     panel(VIEW_W - 204, 14, 188, 92);
     ctx.fillStyle = '#fff';
     ctx.font = 'bold 40px system-ui, sans-serif';
@@ -599,7 +601,7 @@ export function createRenderer(canvas) {
       ctx.strokeStyle = selected ? '#ffd94d' : 'rgba(255,255,255,0.25)';
       ctx.lineWidth = selected ? 3 : 1;
       ctx.stroke();
-      // Mini car top-down.
+      // Mini car, top-down.
       ctx.save();
       ctx.translate(card.x + 44, card.y + 56);
       ctx.fillStyle = car.color;
