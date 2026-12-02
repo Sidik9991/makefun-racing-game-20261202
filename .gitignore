@@ -1,0 +1,5 @@
+makefun-keypair.json
+.tmp/
+out/
+node_modules/
+*.log
