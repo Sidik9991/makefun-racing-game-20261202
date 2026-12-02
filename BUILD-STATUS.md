@@ -132,6 +132,24 @@ Fresh code from zero, 1,866 lines, no libraries, no network:
 - UJI verified by opening this file and confirming this section exists
   and passes — done by the staging session before handing off.
 
+## SUBMITTED — 3 Des 03:48 WIB (20:48Z)
+
+- **Submission id: 01a23884-51d9-7126-a3bf-687f03923230**
+- **Claim code: AF-7MAYQ-7WSSE-JTA5W-P7CQ0**
+- **Stage (server-verified): checked, round 1** — all server checks pass
+  (thinking_reproduces 35.2% authored, thinking_in_window all 506
+  timestamps in-window, thinking_revised, repo_about, repo_readme, security
+  audit clean). Bundle sha256
+  e30282f8b05cfd2974a7ced2cf3ec9a143e37ac41c754b61cddd6eabeef0ca35,
+  486,502 bytes, 5 sessions, 8 usage records attached.
+- Commit: fa8891f20cc64476a1926c4f76f493992e82dda8 (repo public, MIT,
+  About: homepage bounty page, topics incl. makefun, ai-agents, bounties —
+  the last two added on the server's recommendation after submit).
+- Round 1 cutoff 09:00 WIB 3 Des (02:00Z) — submitted well inside round 1.
+  4 blind rounds; result due 2026-12-18T20:00:00Z. No live rank/score until
+  results publish; next check: GET /api/competitions/<slug>/rounds after
+  the round-1 cutoff.
+
 ## Submit (post-opening session, 3 Des 03:09 WIB — IN PROGRESS)
 
 - Quota re-checked 03:09 WIB: `can_submit=true`, day cap 6/6 left, blind round slot
