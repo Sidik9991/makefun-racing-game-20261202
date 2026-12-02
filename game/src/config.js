@@ -1,43 +1,44 @@
-// Duskfall Grand Prix — tuning constants.
-//
-// One file owns every magic number so the physics, the AI and the renderer
-// all agree on the same track width, car size and lap count. The simulation
-// advances in fixed steps of one sixtieth of a second; everything else in
-// the game is expressed per second so the numbers below read naturally.
-export const STEP = 1 / 60;
+// Tuning constants for Duskfall Grand Prix: every module reads the
+// same numbers, so handling moves together instead of drifting apart.
 
-// A race is three laps of the circuit.
-export const LAPS = 3;
+export const STEP = 1 / 60; // one fixed simulation step: 60 ticks a second.
 
-// The start lights count down from three before the field is released.
-export const COUNTDOWN_SECONDS = 3;
+export const LAPS = 3; // a race is three laps of the circuit.
 
-// Local-storage key for the driver's all-time best lap on a circuit.
-export const BEST_KEY = 'duskfall-grand-prix-best-lap';
+// Half the road width, in world units: the AI, the off-track check
+// and the renderer all measure from the same centreline.
+export const ROAD_HALF = 34;
 
-// Half the width of the drivable road, in world units. The world itself is
-// 1600 by 1000, so a road this wide leaves room for three cars abreast.
-export const ROAD_HALF = 46;
-
-// The car footprint the renderer draws and the collision code separates.
+// Car footprint, in world units. Collision diameter is twice the
+// radius minus a small overlap allowance, so cars can sit bumper to
+// bumper without ever passing through each other.
 export const CAR_LENGTH = 34;
-export const CAR_WIDTH = 20;
+export const CAR_WIDTH = 18;
 export const CAR_RADIUS = 17;
 
-// Cyan chevrons on the road: a short surge of speed when a car crosses one.
-export const BOOST_PAD = { time: 1.2, cap: 720, add: 260 };
+export const BOOST_PAD = { // cyan chevron pads: a short shove of speed
+  time: 1.2, // seconds of boosted acceleration
+  cap: 640, // speed ceiling while the pad is active
+  add: 120, // instant speed added on contact
+};
 
-// Nitro (Shift): a stronger push that drains the tank, refills slowly while
-// cruising, and tops up a little every time a lap line is crossed.
-export const NITRO = { accel: 1.45, drain: 34, refill: 7, lapBonus: 35 };
+// Nitro: Shift spends it for a stronger pull, it trickles back while
+// you drive, and every lap line hands you a bonus top-up.
+export const NITRO = {
+  accel: 1.45, // acceleration multiplier while nitro is burning
+  drain: 38, // meter points spent per second
+  refill: 9, // meter points recovered per second
+  lapBonus: 30, // meter points awarded for crossing the line
+};
 
-// The shared handling model. Each car definition scales accel and grip.
+// Base player-car handling. Each car definition multiplies accel
+// and grip, so the three cars feel different from one chassis.
 export const PLAYER = {
-  accel: 320,
-  brake: 520,
-  drag: 0.55,
-  steer: 2.6,
-  grip: 6.5,
-  driftGrip: 2.2,
-  offTrackMax: 0.55,
+  accel: 380, // forward push at full throttle
+  brake: 620, // stopping push at full brake
+  drag: 0.5, // air drag; off the road it bites harder
+  steer: 2.6, // radians per second of yaw at full lock, low speed
+  grip: 6.5, // how fast sideways slide is bled away
+  driftGrip: 2.2, // grip while the handbrake is held (tail loose)
+  offTrackMax: 0.62, // top-speed fraction allowed on the grass
 };

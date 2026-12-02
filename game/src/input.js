@@ -1,42 +1,51 @@
-// Keyboard and mouse input for Duskfall Grand Prix.
-//
-// One object owns the listeners. Held keys are read every frame through
-// drive(); single presses (pause, mute, restart, menu choices) are edge
-// triggered through pressed(), which consumes the press so the game only
-// reacts once. Mouse clicks arrive through clicks() in canvas coordinates,
-// already scaled to the renderer's 1280 by 800 view space.
-//
-// Drive keys: arrows or WASD to steer and throttle, Space to drift,
-// either Shift for nitro. P pauses, M mutes, R restarts, T returns to the
-// title screen, Enter starts a race, 1/2/3 pick a circuit on the title.
-const GAME_KEYS = [
-  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space',
-  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight',
-];
+// Keyboard + mouse input. One object owns every listener, so main.js
+// never touches DOM events directly: it asks "what is the driver doing
+// right now" once per tick, and "was this key just tapped" for menu
+// actions. Held keys are a live snapshot; taps are queued and consumed
+// on read, so a quick press is never lost between frames.
+
+const DRIVE_KEYS = new Set([
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space',
+  'ShiftLeft', 'ShiftRight',
+]);
+
+// Tap keys the game reacts to once per press (pause, mute, menus).
+const TAP_KEYS = new Set([
+  'KeyP', 'KeyM', 'KeyR', 'KeyT', 'Enter',
+  'Digit1', 'Digit2', 'Digit3',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+]);
 
 export function createInput(canvas) {
   const held = new Set();
-  const justPressed = new Set();
-  const clickQueue = [];
+  const tapped = [];
+  let clickQueue = [];
 
-  function onKeyDown(ev) {
-    if (GAME_KEYS.includes(ev.code) || ev.code === 'Enter') ev.preventDefault();
-    if (!ev.repeat) justPressed.add(ev.code);
-    held.add(ev.code);
+  function onKeyDown(event) {
+    if (DRIVE_KEYS.has(event.code) || TAP_KEYS.has(event.code)) {
+      event.preventDefault();
+    }
+    if (event.repeat) return;
+    held.add(event.code);
+    if (TAP_KEYS.has(event.code)) tapped.push(event.code);
   }
 
-  function onKeyUp(ev) {
-    held.delete(ev.code);
+  function onKeyUp(event) {
+    held.delete(event.code);
   }
 
   function onBlur() {
     held.clear();
   }
 
-  function onPointerDown(ev) {
+  // Clicks are reported in the renderer's 1280x800 view space, however
+  // big the canvas is on screen, so menu hit-testing never needs the
+  // element size.
+  function onPointerDown(event) {
     const rect = canvas.getBoundingClientRect();
-    const x = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 1280;
-    const y = ((ev.clientY - rect.top) / Math.max(1, rect.height)) * 800;
+    const x = ((event.clientX - rect.left) / rect.width) * 1280;
+    const y = ((event.clientY - rect.top) / rect.height) * 800;
     clickQueue.push({ x, y });
   }
 
@@ -45,45 +54,36 @@ export function createInput(canvas) {
   window.addEventListener('blur', onBlur);
   canvas.addEventListener('pointerdown', onPointerDown);
 
-  function down(...codes) {
-    return codes.some((c) => held.has(c));
+  // Current driving intent, shaped exactly like the object stepCar
+  // expects: steer -1..1, throttle/brake 0..1, handbrake and nitro flags.
+  function drive() {
+    const left = held.has('ArrowLeft') || held.has('KeyA');
+    const right = held.has('ArrowRight') || held.has('KeyD');
+    return {
+      steer: (right ? 1 : 0) - (left ? 1 : 0),
+      throttle: held.has('ArrowUp') || held.has('KeyW') ? 1 : 0,
+      brake: held.has('ArrowDown') || held.has('KeyS') ? 1 : 0,
+      handbrake: held.has('Space'),
+      nitro: held.has('ShiftLeft') || held.has('ShiftRight'),
+    };
   }
 
-  return {
-    // The drive input the physics step expects: steer -1..1, throttle
-    // and brake 0..1, handbrake while drifting, nitro while Shift is held.
-    drive() {
-      const steer = (down('ArrowLeft', 'KeyA') ? -1 : 0) + (down('ArrowRight', 'KeyD') ? 1 : 0);
-      const forward = down('ArrowUp', 'KeyW');
-      const back = down('ArrowDown', 'KeyS');
-      return {
-        steer,
-        throttle: forward ? 1 : 0,
-        brake: back ? 1 : 0,
-        handbrake: down('Space'),
-        nitro: down('ShiftLeft', 'ShiftRight'),
-      };
-    },
-    // True once per physical press of the key, then consumed.
-    pressed(code) {
-      if (justPressed.has(code)) {
-        justPressed.delete(code);
-        return true;
-      }
-      return false;
-    },
-    held(code) {
-      return held.has(code);
-    },
-    // Clicks since the last call, in 1280x800 view coordinates.
-    clicks() {
-      if (clickQueue.length === 0) return [];
-      return clickQueue.splice(0, clickQueue.length);
-    },
-    // Forget any presses queued while a menu was up.
-    clearPresses() {
-      justPressed.clear();
-      clickQueue.length = 0;
-    },
-  };
+  // True once, the first time it is asked after the press.
+  function pressed(code) {
+    const at = tapped.indexOf(code);
+    if (at === -1) return false;
+    tapped.splice(at, 1);
+    return true;
+  }
+
+  // Oldest unhandled click, or null. Menu code drains this each frame.
+  function click() {
+    return clickQueue.shift() ?? null;
+  }
+
+  function hasClick() {
+    return clickQueue.length > 0;
+  }
+
+  return { drive, pressed, click, hasClick };
 }

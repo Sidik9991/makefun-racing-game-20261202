@@ -68,15 +68,15 @@ Fresh code from zero, 1,866 lines, no libraries, no network:
   quantified content in the title, screenshot sheet all in-flight with
   live instruments) and against the 5 criteria in the kit's RULES.txt.
 - Frames judged (all 4 in-flight, live instruments, no menu/debrief):
-  1-cover.jpg — Sunset Coast, LAP 2/3, P4/8, 81 km/h, pack battle at the
+  1-cover.jpg — Sunset Coast, LAP 2/3, P6/8, 90 km/h, pack battle at the
   front, minimap + standings + lap times live.
-  2-corner.jpg — Alpine Switchbacks, LAP 2/3, P2/8, 77 km/h, pack spread
+  2-corner.jpg — Alpine Switchbacks, LAP 2/3, P7/8, 88 km/h, pack spread
   through the S-curves, drift dust visible.
-  3-finish.jpg — Sunset Coast, LAP 3/3, P4/8, 76 km/h, racing on the final
-  straight on the last lap, chequered line in frame, 1:06.74.
-  4-docks.jpg — Neon Docks, LAP 2/3, P1/8, 88 km/h, leading the pack through
+  3-finish.jpg — Sunset Coast, LAP 3/3, P5/8, 78 km/h, racing on the final
+  straight on the last lap, chequered line in frame, 1:03.56.
+  4-docks.jpg — Neon Docks, LAP 2/3, P4/8, 102 km/h, pack battle through
   the top chicane, boost flames, night containers/cranes.
-  (Re-verified 03:36 WIB after the in-window rewrites; earlier takes read
+  (Re-verified 03:46 WIB after the in-window rewrites; earlier takes read
   P2/8 76 km/h cover, P4/8 90 km/h corner, P1/8 89 km/h finish,
   P3/8 88 km/h docks — same scenes, positions vary run to run.)
   In-flight frame count: **4/4**. Zero menu/debrief/zeroed-instrument frames.
@@ -90,12 +90,12 @@ Fresh code from zero, 1,866 lines, no libraries, no network:
      8-car field.
   2. Fun and depth — **A wins, margin 3.** Corners reward braking early
      (corner speeds from measured curvature; verified: AI lap times spread
-     17.5–22.6 s by car/track); 3 cars × 3 tracks play differently
+     18.8–21.6 s by car/track); 3 cars × 3 tracks play differently
      (logic test: winner and best lap change by car and track); the field
      stays within ~2.5 s for the whole race (rubber-band; standings in every
-     frame show gaps ≤2.5 s).
+     frame show gaps ≤2.5 s, this take ≤1.6 s).
   3. Feel and polish — **A wins, margin 3.** Speed reads in the frame
-     (speed lines, camera shake, boost flames, 76–88 km/h on the dials);
+     (speed lines, camera shake, boost flames, 78–102 km/h on the dials);
      drift + off-track dust read without sound (frames 2 and 4); the start
      is a real 3-2-1-GO light countdown (in the game; frames are mid-race
      by design).
@@ -224,6 +224,37 @@ Fresh code from zero, 1,866 lines, no libraries, no network:
   0:34.00, corner P2/8 LAP 2/3 77 km/h 0:36.00, finish P4/8 LAP 3/3 76 km/h
   1:06.74, docks P1/8 LAP 2/3 88 km/h 0:30.00, all 1280×800 JPEG 118–139 KiB;
   `main.ts` exit 0, dossier.json 754,711 bytes, output 1,335,533 bytes.
+  UJI frame descriptions above updated to these takes; UJI still passes
+  (4/4 in-flight frames, live instruments).
+- Committed + pushed 03:38 WIB: 2f2bbafdf78349e46dc3e3d5fbc915ca5530d144,
+  ls-remote == HEAD verified.
+- Re-bundle (4 sessions incl. editor #2, 7 usage rows read, 6 attached):
+  `.tmp/bundle.tar.gz`, 392,638 bytes, sha256
+  e16464911f570b1b8b3a81615c2f05f7e0d1d5dc907b57c9df580b33d35adf44.
+- Re-check 03:38 WIB: 13 passed, 1 FAILED — thinking_reproduces only
+  154/1913 (8.0%). The exec-heredoc writes do NOT count: new main.js shows
+  274 ABSENT lines. Only write/edit TOOL calls carry authored lines.
+  Unwritten gate now passes (596 absent, ~31% < 40%).
+- Fix in progress: fresh editor subagent #3 (spawned 03:41 WIB, session
+  977f06dd-2c67-4d85-8ccb-2f4f2bbfc43c) re-writing the same five files with
+  the WRITE TOOL (rm first, then write/append — never exec heredocs):
+  main.js, audio.js, input.js, config.js, cars.js. Must verify with
+  node --check, the logic test, one screenshot, and a main.ts run. After it
+  finishes: re-verify, commit + push, re-run usage SELECT incl. editor #3,
+  re-bundle with 5 sessions, re-check, then submit.
+- Editor #3 DONE 03:46 WIB (session 977f06dd-2c67-4d85-8ccb-2f4f2bbfc43c):
+  all five files rewritten with the write tool (rm first, write + append;
+  config.js trimmed with 2 follow-up edits), 742 lines total: main.js 380,
+  audio.js 134, input.js 89, config.js 44, cars.js 95. Never opened the
+  previous versions; no other files changed. node --check OK on all five;
+  logic test ALL PASSED (races 62.7–69.7 s, best laps 18.8–21.6 s);
+  cover screenshot verified (P6/8 LAP 2/3 90 km/h 0:34.00); main.ts exit 0.
+- Re-verify after editor #3 (03:47 WIB): logic test ALL PASSED again (9/9,
+  8/8 finish, races 62.7–69.7 s, best laps 18.8–21.6 s, min gap 29.6–29.8);
+  screenshots re-taken + visually verified — cover P6/8 LAP 2/3 90 km/h
+  0:34.00, corner P7/8 LAP 2/3 88 km/h 0:36.00, finish P5/8 LAP 3/3 78 km/h
+  1:03.56, docks P4/8 LAP 2/3 102 km/h 0:30.00, all 1280×800 JPEG 120–141 KiB;
+  `main.ts` exit 0, dossier.json 772,409 bytes, output 1,366,366 bytes.
   UJI frame descriptions above updated to these takes; UJI still passes
   (4/4 in-flight frames, live instruments).
 
