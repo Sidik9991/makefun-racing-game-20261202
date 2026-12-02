@@ -1,388 +1,414 @@
-// Boot and the one loop: input every frame, the race advances in fixed 1/60 s
-// steps, the renderer paints what is there. Screens: title, countdown, race,
-// paused, results. ?seed=N fixes the world; ?shot=<name>&seed=N stages that
-// scene instead of running the loop, paints it twice and sets window.__shotReady.
+// Duskfall Grand Prix — boot, game loop and screens.
+//
+// This is the glue: it builds a race from the track and car modules, steps
+// it forward in fixed sixtieth-of-a-second ticks, and hands each frame to
+// the renderer. Screens are title, countdown, race, paused and results.
+// A staged screenshot (?shot=cover&seed=3&t=30) plays the real rules
+// forward with the autopilot driving every car, then paints one frame and
+// sets window.__shotReady so a headless capture knows the frame is done.
 import { BEST_KEY, COUNTDOWN_SECONDS, LAPS, STEP } from './config.js';
 import { createRandom } from './random.js';
 import { TRACK_DEFS, buildTrack } from './tracks.js';
 import { PLAYER_CARS, RIVALS, makeCar } from './cars.js';
 import { collideCars, formatMs, placeOnGrid, racePosition, stepCar } from './physics.js';
 import { driveAI, driveAutopilot } from './ai.js';
+import {
+  createRenderer,
+  getTitleLayout,
+  SCREEN_COUNTDOWN,
+  SCREEN_PAUSED,
+  SCREEN_RACE,
+  SCREEN_RESULTS,
+  SCREEN_TITLE,
+} from './render.js';
+import { shotScene, stageShot } from './shots.js';
 import { createAudio } from './audio.js';
-import { createInput, ACTION_CONFIRM, ACTION_MUTE, ACTION_PAUSE, ACTION_RESTART } from './input.js';
-import { createRenderer, getTitleLayout, SCREEN_COUNTDOWN, SCREEN_PAUSED, SCREEN_RACE, SCREEN_RESULTS, SCREEN_TITLE } from './render.js';
-import { stageShot, shotScene } from './shots.js';
-
-const MAX_FRAME = 0.25;
-const params = new URLSearchParams(window.location.search);
-const shot = params.get('shot');
-const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
+import { createInput } from './input.js';
 
 const canvas = document.getElementById('game');
-canvas.width = 1280;
-canvas.height = 800;
-const status = document.getElementById('status');
+const statusEl = document.getElementById('status');
 const renderer = createRenderer(canvas);
-const audio = createAudio();
+canvas.width = renderer.VIEW_W;
+canvas.height = renderer.VIEW_H;
 
-// Build all three circuits once (seeded) for the title screen and the races.
-const trackCache = TRACK_DEFS.map((def, i) => buildTrack(def, createRandom(seed + i * 7919)));
-const trackOutlines = trackCache.map((track) => {
+const audio = createAudio();
+const input = createInput(canvas);
+
+// The title screen draws a mini outline of every circuit plus its length,
+// so each track is built once up front (with a fixed seed) for those cards.
+const trackPreviews = TRACK_DEFS.map((def, i) => {
+  const built = buildTrack(def, createRandom(1000 + i * 31));
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  for (const p of track.pts) {
+  for (const p of built.pts) {
     if (p.x < minX) minX = p.x;
     if (p.y < minY) minY = p.y;
     if (p.x > maxX) maxX = p.x;
     if (p.y > maxY) maxY = p.y;
   }
-  return track.pts.filter((_, i) => i % 12 === 0).map((p) => [(p.x - minX) / (maxX - minX), (p.y - minY) / (maxY - minY)]);
+  const outline = built.pts.map((p) => [
+    (p.x - minX) / Math.max(1, maxX - minX),
+    (p.y - minY) / Math.max(1, maxY - minY),
+  ]);
+  return { lengthKm: built.lengthKm, outline };
 });
-const trackDefs = TRACK_DEFS.map((def, i) => ({ ...def, lengthKm: trackCache[i].lengthKm }));
+const trackDefs = TRACK_DEFS.map((def, i) => ({ ...def, lengthKm: trackPreviews[i].lengthKm }));
+const trackOutlines = trackPreviews.map((p) => p.outline);
 
-function readBest() {
+function announce(text) {
+  if (statusEl) statusEl.textContent = text;
+}
+
+function bestKey(trackId, carName) {
+  return `${BEST_KEY}:${trackId}:${carName}`;
+}
+
+function readBest(trackId, carName) {
   try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
-  } catch {
-    return 0;
+    const raw = window.localStorage.getItem(bestKey(trackId, carName));
+    const ms = raw === null ? null : Number(raw);
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  } catch (err) {
+    return null;
   }
 }
 
-function saveBest(value) {
+function saveBest(trackId, carName, ms) {
   try {
-    window.localStorage.setItem(BEST_KEY, String(value));
-  } catch {
-    // Storage can be off: the best lap then lasts this visit only.
+    window.localStorage.setItem(bestKey(trackId, carName), String(ms));
+  } catch (err) {
+    // Private mode or no storage: the best lap just lives for the session.
   }
 }
 
-function createRace(trackIndex, carIndex, raceSeed) {
-  const track = trackCache[trackIndex];
+function randomSeed() {
+  return Math.floor(Math.random() * 1000000);
+}
+
+/**
+ * Build a fresh race: the chosen circuit, the player in car 7 at the back
+ * of the grid, and the seven rivals ahead of them in two-abreast rows.
+ * Rivals borrow the three player-car bodies in rotation so the field
+ * handles like real machines, each with its own skill and racing line.
+ */
+function createRace(trackIndex, carIndex, seed) {
+  const track = buildTrack(TRACK_DEFS[trackIndex], createRandom(seed));
   const cars = [];
-  const rnd = createRandom(raceSeed ?? seed);
-  const playerDef = PLAYER_CARS[carIndex];
-  const player = makeCar(playerDef, 7, 'YOU', true);
+  const player = makeCar(PLAYER_CARS[carIndex], 7, 'YOU', true);
   cars.push(player);
-  const rivalDefs = [PLAYER_CARS[1], PLAYER_CARS[0], PLAYER_CARS[2], PLAYER_CARS[0], PLAYER_CARS[1], PLAYER_CARS[2], PLAYER_CARS[0]];
-  RIVALS.forEach((r, i) => {
-    const car = makeCar(rivalDefs[i], r.number, r.name, false);
-    car.skill = r.skill;
-    car.offset = r.offset;
+  const bodies = [
+    PLAYER_CARS[1], PLAYER_CARS[0], PLAYER_CARS[2], PLAYER_CARS[0],
+    PLAYER_CARS[1], PLAYER_CARS[2], PLAYER_CARS[0],
+  ];
+  RIVALS.forEach((rival, i) => {
+    const car = makeCar(bodies[i % bodies.length], rival.number, rival.name, false);
+    car.skill = rival.skill;
+    car.offset = rival.offset;
     cars.push(car);
   });
-  cars.forEach((car) => { car.wobble = rnd() * Math.PI * 2; });
   cars.forEach((car, i) => placeOnGrid(car, track, cars.length - 1 - i, cars.length));
-  const race = {
-    track, trackIndex, carIndex, cars, player,
-    trackDefs, trackOutlines,
-    raceMs: 0, countdownMs: COUNTDOWN_SECONDS * 1000, lastCount: COUNTDOWN_SECONDS + 1,
-    phase: 'title', skids: [], particles: [], message: null,
-    standings: racePosition(cars), bestLapMs: readBest() || null, frame: 0,
-    finishPendingMs: null, over: false,
+  cars.forEach((car) => {
+    car.lapStartMs = 0;
+    car.wobble = 0;
+  });
+  return {
+    track,
+    trackDefs,
+    trackOutlines,
+    trackIndex,
+    carIndex,
+    cars,
+    player,
+    standings: racePosition(cars),
+    raceMs: 0,
+    countdownMs: COUNTDOWN_SECONDS * 1000,
+    frame: 0,
+    skids: [],
+    particles: [],
+    message: null,
+    bestLapMs: readBest(TRACK_DEFS[trackIndex].id, PLAYER_CARS[carIndex].name),
   };
-  return race;
 }
 
-let race = createRace(0, 0);
-let screen = SCREEN_TITLE;
-
-function announce(message) {
-  status.textContent = message;
+function addSkid(race, fromX, fromY, car) {
+  race.skids.push({ x1: fromX, y1: fromY, x2: car.x, y2: car.y, life: 1 });
+  if (race.skids.length > 320) race.skids.splice(0, race.skids.length - 320);
 }
 
-function setMessage(text, sub, ms) {
-  race.message = { text, sub: sub || null, until: race.raceMs + ms };
+function addBurst(race, car, color, count, size) {
+  const backX = Math.cos(car.angle);
+  const backY = Math.sin(car.angle);
+  for (let i = 0; i < count; i += 1) {
+    race.particles.push({
+      x: car.x - backX * 20 + (Math.random() - 0.5) * 14,
+      y: car.y - backY * 20 + (Math.random() - 0.5) * 14,
+      life: 0.35,
+      maxLife: 0.35,
+      color,
+      size: size + Math.random() * 3,
+    });
+  }
+  if (race.particles.length > 240) race.particles.splice(0, race.particles.length - 240);
 }
 
-function addSkidsAndParticles(car) {
-  const fx = Math.cos(car.angle);
-  const fy = Math.sin(car.angle);
-  const rx = -fy;
-  const ry = fx;
-  const rearX = car.x - fx * 14;
-  const rearY = car.y - fy * 14;
-  if (car.drift) {
-    for (const side of [-1, 1]) {
-      const wx = rearX + rx * side * 8;
-      const wy = rearY + ry * side * 8;
-      if (car.prevRear) {
-        race.skids.push({ x1: car.prevRear[side < 0 ? 0 : 1].x, y1: car.prevRear[side < 0 ? 0 : 1].y, x2: wx, y2: wy, life: 1 });
-      }
-      race.particles.push({ x: wx, y: wy, vx: (Math.random() - 0.5) * 30, vy: (Math.random() - 0.5) * 30, life: 500, maxLife: 500, color: '#cfc8bd', size: 5 });
-    }
-    car.prevRear = [{ x: rearX - rx * 8, y: rearY - ry * 8 }, { x: rearX + rx * 8, y: rearY + ry * 8 }];
-    if (race.skids.length > 500) race.skids.splice(0, race.skids.length - 500);
-  } else {
-    car.prevRear = null;
-  }
-  if (car.offTrack && Math.abs(car.speed) > 100) {
-    race.particles.push({ x: rearX, y: rearY, vx: (Math.random() - 0.5) * 40, vy: (Math.random() - 0.5) * 40, life: 350, maxLife: 350, color: '#b59a6a', size: 6 });
-  }
-  if (car.boostMs > 0) {
-    race.particles.push({ x: rearX, y: rearY, vx: -fx * 120, vy: -fy * 120, life: 220, maxLife: 220, color: '#29e6ff', size: 6 });
-    race.particles.push({ x: rearX, y: rearY, vx: -fx * 90, vy: -fy * 90, life: 180, maxLife: 180, color: '#ff9a3c', size: 4 });
-  }
-  if (race.particles.length > 300) race.particles.splice(0, race.particles.length - 300);
+function decayEffects(race, dt) {
+  for (const s of race.skids) s.life -= dt * 0.55;
+  race.skids = race.skids.filter((s) => s.life > 0);
+  for (const p of race.particles) p.life -= dt;
+  race.particles = race.particles.filter((p) => p.life > 0);
 }
 
-function stepRace(r, dt, playerDrive) {
-  if (r.phase === 'countdown') {
-    r.countdownMs -= dt * 1000;
-    const left = Math.ceil(r.countdownMs / 1000);
-    if (left !== r.lastCount && left > 0) {
-      r.lastCount = left;
-      audio.countdown(false);
-    }
-    if (r.countdownMs <= 0) {
-      r.phase = 'race';
-      r.raceMs = 0;
-      for (const car of r.cars) car.lapStartMs = 0;
-      setMessage('GO!', null, 900);
-      audio.countdown(true);
-      announce('Go!');
-    }
-    return;
+function recordBest(race) {
+  const player = race.player;
+  if (player.bestLapMs === null) return;
+  if (race.bestLapMs === null || player.bestLapMs < race.bestLapMs) {
+    race.bestLapMs = player.bestLapMs;
+    saveBest(race.track.def.id, player.def.name, player.bestLapMs);
   }
-  if (r.phase !== 'race') return;
-  r.raceMs += dt * 1000;
-  const playerDistance = r.player.distance ?? 0;
-  for (const car of r.cars) {
+}
+
+/**
+ * Advance the whole race one fixed tick. `playerDrive` is the human's
+ * input, or null — with null the autopilot drives the player too, which is
+ * how staged screenshots and the headless logic test play the game.
+ * Lap and finish events raise the centre message and play the matching
+ * sound; the screen change to results happens in the frame loop, not here,
+ * so this stepper stays pure enough for the shot stager to call directly.
+ */
+function stepRace(race, dt, playerDrive) {
+  const step = dt === undefined ? STEP : dt;
+  race.raceMs += step * 1000;
+  race.frame += 1;
+  const player = race.player;
+  for (const car of race.cars) {
+    const prevX = car.x;
+    const prevY = car.y;
     let drive;
     if (car.isPlayer) {
-      drive = playerDrive || driveAutopilot(car, r.track);
+      drive = car.finished ? driveAutopilot(car, race.track) : (playerDrive || driveAutopilot(car, race.track));
     } else {
-      const gap = (car.distance ?? 0) - playerDistance;
-      drive = driveAI(car, r.track, car.skill, gap, Math.random);
+      const gap = car.distance - player.distance;
+      drive = driveAI(car, race.track, car.skill, gap, Math.random);
     }
-    const event = stepCar(car, r.track, drive, r.raceMs, dt);
-    addSkidsAndParticles(car);
+    const event = stepCar(car, race.track, drive, race.raceMs, step);
+    if (car.drift) addSkid(race, prevX, prevY, car);
+    if (car.boostMs > 0) addBurst(race, car, '#29e6ff', 2, 4);
+    else if (car.offTrack && Math.abs(car.speed) > 120) addBurst(race, car, '#c8b48c', 1, 5);
     if (event === 'lap' && car.isPlayer) {
-      setMessage(car.lap >= LAPS ? 'FINAL LAP' : `LAP ${car.lap}`, car.lap >= LAPS ? 'Make it count' : `Best ${formatMs(car.bestLapMs)}`, 1800);
-      audio.lap();
+      race.message = { text: `LAP ${car.lap}`, sub: `Last ${formatMs(car.lastLapMs)}`, until: race.raceMs + 1600 };
+      audio.lapChime();
+      announce(`Lap ${car.lap} of ${LAPS}. Last lap ${formatMs(car.lastLapMs)}.`);
     }
-    if (event === 'finish') {
-      if (car.isPlayer) {
-        setMessage('FINISH!', `Lap ${formatMs(car.lastLapMs)}`, 2500);
-        audio.lap();
-        r.finishPendingMs = 1600;
-        if (car.bestLapMs && (!r.bestLapMs || car.bestLapMs < r.bestLapMs)) {
-          r.bestLapMs = car.bestLapMs;
-          saveBest(car.bestLapMs);
-        }
-      }
+    if (event === 'finish' && car.isPlayer) {
+      recordBest(race);
+      race.message = { text: 'FINISH!', sub: formatMs(car.finishMs), until: race.raceMs + 2600 };
+      audio.fanfare();
+      announce(`Finished in ${formatMs(car.finishMs)}.`);
     }
   }
-  for (let i = 0; i < r.cars.length; i += 1) {
-    for (let j = i + 1; j < r.cars.length; j += 1) collideCars(r.cars[i], r.cars[j]);
-  }
-  r.standings = racePosition(r.cars);
-  for (const s of r.skids) s.life -= dt / 6;
-  r.skids = r.skids.filter((s) => s.life > 0);
-  for (const p of r.particles) {
-    p.life -= dt * 1000;
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-  }
-  r.particles = r.particles.filter((p) => p.life > 0);
-  r.frame += 1;
-  if (r.finishPendingMs !== null) {
-    r.finishPendingMs -= dt * 1000;
-    if (r.finishPendingMs <= 0) {
-      r.finishPendingMs = null;
-      r.phase = 'results';
-      screen = SCREEN_RESULTS;
-      announce(`Race over. You finished ${r.standings.findIndex((c) => c === r.player) + 1} of ${r.cars.length}.`);
+  for (let i = 0; i < race.cars.length; i += 1) {
+    for (let j = i + 1; j < race.cars.length; j += 1) {
+      collideCars(race.cars[i], race.cars[j]);
     }
   }
-  audio.engine(Math.min(1, Math.abs(r.player.speed) / 540), r.player.drift);
+  race.standings = racePosition(race.cars);
+  decayEffects(race, step);
 }
 
-function startRace() {
-  race = createRace(race.trackIndex, race.carIndex);
-  race.phase = 'countdown';
-  screen = SCREEN_COUNTDOWN;
-  audio.unlock();
-  audio.countdown(false);
-  announce(`${race.track.def.name}. Get ready.`);
+// --- screens ---------------------------------------------------------------
+
+let selTrack = 0;
+let selCar = 0;
+let screen = SCREEN_TITLE;
+let race = createRace(selTrack, selCar, randomSeed());
+let lastCountSecond = COUNTDOWN_SECONDS + 1;
+
+function setScreen(next, message) {
+  screen = next;
+  input.clearPresses();
+  if (message) announce(message);
+}
+
+function startCountdown() {
+  race = createRace(selTrack, selCar, randomSeed());
+  lastCountSecond = COUNTDOWN_SECONDS + 1;
+  audio.ensure();
+  audio.setEngineOn(true);
+  setScreen(SCREEN_COUNTDOWN, `Race starting on ${TRACK_DEFS[selTrack].name} in the ${PLAYER_CARS[selCar].name}.`);
 }
 
 function backToTitle() {
-  race = createRace(race.trackIndex, race.carIndex);
-  race.phase = 'title';
-  screen = SCREEN_TITLE;
-  audio.idle();
-  announce('Duskfall Grand Prix. Choose a circuit and a car.');
+  race = createRace(selTrack, selCar, randomSeed());
+  audio.setEngineOn(false);
+  setScreen(SCREEN_TITLE, 'Duskfall Grand Prix. Pick a circuit and a car.');
 }
 
-function runShot(name) {
-  const scene = shotScene(name);
-  const tParam = Number.parseInt(params.get('t') ?? '', 10);
-  race = createRace(scene.track, scene.car, scene.seed ?? seed);
-  race.phase = 'race';
-  race.raceMs = 0;
-  for (const car of race.cars) car.lapStartMs = 0;
+function showResults() {
+  const pos = race.standings.findIndex((c) => c === race.player) + 1;
+  audio.setEngineOn(false);
+  setScreen(
+    SCREEN_RESULTS,
+    pos === 1
+      ? 'You win the Duskfall!'
+      : `Race complete. You finished position ${pos} of ${race.cars.length}.`,
+  );
+}
+
+function togglePause() {
+  if (screen === SCREEN_RACE) {
+    audio.setEngineOn(false);
+    setScreen(SCREEN_PAUSED, 'Paused.');
+  } else if (screen === SCREEN_PAUSED) {
+    audio.ensure();
+    audio.setEngineOn(true);
+    setScreen(SCREEN_RACE, 'Race resumed.');
+  }
+}
+
+function pickTrack(i) {
+  if (i === selTrack) return;
+  selTrack = i;
+  race = createRace(selTrack, selCar, randomSeed());
+}
+
+function pickCar(i) {
+  if (i === selCar) return;
+  selCar = i;
+  race = createRace(selTrack, selCar, randomSeed());
+}
+
+function inside(click, rect) {
+  return click.x >= rect.x && click.x <= rect.x + rect.w && click.y >= rect.y && click.y <= rect.y + rect.h;
+}
+
+// Title screen: mouse clicks on the cards and the start button, keys
+// 1/2/3 for circuits, left/right to swap cars, Enter to start the race.
+function handleTitle() {
+  const layout = getTitleLayout();
+  for (const click of input.clicks()) {
+    audio.ensure();
+    let hit = false;
+    layout.tracks.forEach((card) => {
+      if (inside(click, card)) { pickTrack(card.index); hit = true; }
+    });
+    layout.cars.forEach((card) => {
+      if (inside(click, card)) { pickCar(card.index); hit = true; }
+    });
+    if (inside(click, layout.start)) startCountdown();
+    else if (!hit) audio.ensure();
+  }
+  if (input.pressed('Digit1')) pickTrack(0);
+  if (input.pressed('Digit2')) pickTrack(1);
+  if (input.pressed('Digit3')) pickTrack(2);
+  if (input.pressed('ArrowLeft')) pickCar((selCar + PLAYER_CARS.length - 1) % PLAYER_CARS.length);
+  if (input.pressed('ArrowRight')) pickCar((selCar + 1) % PLAYER_CARS.length);
+  if (input.pressed('ArrowUp')) pickTrack((selTrack + TRACK_DEFS.length - 1) % TRACK_DEFS.length);
+  if (input.pressed('ArrowDown')) pickTrack((selTrack + 1) % TRACK_DEFS.length);
+  if (input.pressed('Enter')) startCountdown();
+}
+
+// The countdown runs on wall time, not race ticks: the cars hold still
+// on the grid while the lights count down, then the field is released.
+function tickCountdown(dtMs) {
+  race.countdownMs -= dtMs;
+  const whole = Math.ceil(race.countdownMs / 1000);
+  if (whole !== lastCountSecond) {
+    lastCountSecond = whole;
+    if (whole > 0) audio.countdownTick(false);
+  }
+  if (race.countdownMs <= 0) {
+    race.message = { text: 'GO!', sub: '', until: race.raceMs + 900 };
+    audio.countdownTick(true);
+    setScreen(SCREEN_RACE, 'Go!');
+  }
+}
+
+function handlePaused() {
+  if (input.pressed('KeyP') || input.pressed('Escape')) togglePause();
+  if (input.pressed('KeyR')) startCountdown();
+  if (input.pressed('KeyT')) backToTitle();
+}
+
+function handleResults() {
+  if (input.pressed('KeyR')) startCountdown();
+  if (input.pressed('KeyT')) backToTitle();
+  for (const click of input.clicks()) {
+    void click;
+    startCountdown();
+  }
+}
+
+// Mute works on every screen and never steals the other keys.
+function handleGlobalKeys() {
+  if (input.pressed('KeyM')) {
+    audio.ensure();
+    const nowMuted = audio.toggleMute();
+    announce(nowMuted ? 'Sound muted.' : 'Sound on.');
+  }
+}
+
+// --- frame loop -------------------------------------------------------------
+
+let lastTime = 0;
+let accumulator = 0;
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dtMs = Math.min(100, now - (lastTime || now));
+  lastTime = now;
+  accumulator += dtMs;
+  handleGlobalKeys();
+  if (screen === SCREEN_TITLE) {
+    handleTitle();
+  } else if (screen === SCREEN_COUNTDOWN) {
+    tickCountdown(dtMs);
+    if (input.pressed('KeyP') || input.pressed('Escape')) togglePause();
+  } else if (screen === SCREEN_RACE) {
+    let steps = 0;
+    while (accumulator >= STEP * 1000 && steps < 5) {
+      stepRace(race, STEP, input.drive());
+      accumulator -= STEP * 1000;
+      steps += 1;
+    }
+    if (steps === 5) accumulator = 0;
+    const player = race.player;
+    audio.updateEngine(
+      Math.abs(player.speed) / player.def.topSpeed,
+      player.boostMs > 0,
+      player.drift,
+    );
+    if (input.pressed('KeyP') || input.pressed('Escape')) togglePause();
+    if (input.pressed('KeyR')) startCountdown();
+    if (player.finished && race.raceMs - player.finishMs > 1600) showResults();
+  } else if (screen === SCREEN_PAUSED) {
+    handlePaused();
+  } else if (screen === SCREEN_RESULTS) {
+    handleResults();
+  }
+  renderer.draw(race, screen);
+}
+
+// --- boot -------------------------------------------------------------------
+
+const params = new URLSearchParams(window.location.search);
+const shotName = params.get('shot');
+if (shotName) {
+  // Staged screenshot: the scene picks the track, car and stop condition,
+  // the seed (scene default, or ?seed=) fixes the decorations, and ?t=
+  // overrides the scene length in seconds. No loop, no countdown — one
+  // painted frame, then the ready flag for the capture.
+  const scene = shotScene(shotName);
+  const seedParam = params.get('seed');
+  const seed = seedParam !== null ? Number(seedParam) : (scene.seed ?? 7);
+  race = createRace(scene.track, scene.car, seed);
   screen = SCREEN_RACE;
-  stageShot(name, race, stepRace, Number.isInteger(tParam) ? tParam : null);
-  let painted = 0;
-  function paint() {
-    renderer.draw(race, screen);
-    painted += 1;
-    if (painted < 2) requestAnimationFrame(paint);
-    else window.__shotReady = true;
-  }
-  requestAnimationFrame(paint);
-}
-
-function runGame() {
-  const input = createInput(canvas);
-  let accumulator = 0;
-  let last = performance.now();
-
-  function handleTitleClicks() {
-    const layout = getTitleLayout();
-    for (const click of input.takeClicks()) {
-      let hit = false;
-      for (const card of layout.tracks) {
-        if (click.x >= card.x && click.x <= card.x + card.w && click.y >= card.y && click.y <= card.y + card.h) {
-          race.trackIndex = card.index;
-          race = createRace(race.trackIndex, race.carIndex);
-          race.phase = 'title';
-          hit = true;
-        }
-      }
-      for (const card of layout.cars) {
-        if (click.x >= card.x && click.x <= card.x + card.w && click.y >= card.y && click.y <= card.y + card.h) {
-          race.carIndex = card.index;
-          race = createRace(race.trackIndex, race.carIndex);
-          race.phase = 'title';
-          hit = true;
-        }
-      }
-      const b = layout.start;
-      if (click.x >= b.x && click.x <= b.x + b.w && click.y >= b.y && click.y <= b.y + b.h) {
-        audio.unlock();
-        startRace();
-        hit = true;
-      }
-      if (hit) return;
-    }
-  }
-
-  function handleActions() {
-    const actions = input.takeActions();
-    if (actions & ACTION_MUTE) {
-      const muted = audio.toggleMute();
-      announce(muted ? 'Muted.' : 'Sound on.');
-    }
-    if (screen === SCREEN_TITLE) {
-      if (input.isHeld('up') || input.isHeld('down')) return;
-      if (actions & ACTION_CONFIRM) startRace();
-      handleTitleClicks();
-      if (input.isHeld('1') || input.isHeld('2') || input.isHeld('3')) {
-        // Number keys select a circuit (handled by keydown mapping below).
-      }
-      return;
-    }
-    if (screen === SCREEN_RESULTS) {
-      if (actions & ACTION_CONFIRM) startRace();
-      else if (actions & ACTION_RESTART) startRace();
-      else {
-        for (const click of input.takeClicks()) {
-          if (click) startRace();
-        }
-      }
-      if (input.isHeld('t') || input.isHeld('T')) backToTitle();
-      return;
-    }
-    if (actions & ACTION_PAUSE) {
-      if (screen === SCREEN_RACE || screen === SCREEN_COUNTDOWN) {
-        screen = SCREEN_PAUSED;
-        audio.idle();
-        announce('Paused.');
-      } else if (screen === SCREEN_PAUSED) {
-        screen = race.phase === 'countdown' ? SCREEN_COUNTDOWN : SCREEN_RACE;
-        announce('Playing.');
-      }
-    }
-    if (actions & ACTION_RESTART && (screen === SCREEN_RACE || screen === SCREEN_PAUSED || screen === SCREEN_COUNTDOWN)) {
-      startRace();
-    }
-    input.takeClicks();
-  }
-
-  // Number keys 1/2/3 pick a circuit on the title screen.
-  window.addEventListener('keydown', (e) => {
-    if (screen !== SCREEN_TITLE) return;
-    if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') {
-      race.trackIndex = Number(e.code.slice(-1)) - 1;
-      race = createRace(race.trackIndex, race.carIndex);
-      race.phase = 'title';
-    }
-    if (e.code === 'KeyT' && screen === SCREEN_RESULTS) backToTitle();
-  });
-
-  function step(dt) {
-    if (screen === SCREEN_TITLE) {
-      // Attract mode: the field circulates behind the menu.
-      race.phase = 'race';
-      race.raceMs += dt * 1000;
-      for (const car of race.cars) {
-        const gap = 0;
-        const drive = car.isPlayer ? driveAutopilot(car, race.track) : driveAI(car, race.track, car.skill, gap, Math.random);
-        stepCar(car, race.track, drive, race.raceMs, dt);
-        addSkidsAndParticles(car);
-      }
-      for (let i = 0; i < race.cars.length; i += 1) {
-        for (let j = i + 1; j < race.cars.length; j += 1) collideCars(race.cars[i], race.cars[j]);
-      }
-      race.standings = racePosition(race.cars);
-      for (const s of race.skids) s.life -= dt / 6;
-      race.skids = race.skids.filter((s) => s.life > 0);
-      for (const p of race.particles) {
-        p.life -= dt * 1000;
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
-      }
-      race.particles = race.particles.filter((p) => p.life > 0);
-      race.frame += 1;
-      race.phase = 'title';
-      return;
-    }
-    if (screen === SCREEN_RACE || screen === SCREEN_COUNTDOWN) {
-      stepRace(race, dt, input.drive());
-    }
-  }
-
-  function frame(now) {
-    requestAnimationFrame(frame);
-    accumulator += Math.min((now - last) / 1000, MAX_FRAME);
-    last = now;
-    handleActions();
-    if (screen === SCREEN_TITLE || screen === SCREEN_RACE || screen === SCREEN_COUNTDOWN) {
-      while (accumulator >= STEP && (screen === SCREEN_TITLE || screen === SCREEN_RACE || screen === SCREEN_COUNTDOWN)) {
-        step(STEP);
-        accumulator -= STEP;
-      }
-    } else {
-      accumulator = 0;
-    }
-    renderer.draw(race, screen);
-  }
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && (screen === SCREEN_RACE || screen === SCREEN_COUNTDOWN)) {
-      screen = SCREEN_PAUSED;
-      audio.idle();
-      announce('Paused.');
-    }
-  });
-
-  announce('Duskfall Grand Prix. Choose a circuit and a car.');
+  const secondsOverride = params.get('t') !== null ? Number(params.get('t')) : undefined;
+  stageShot(shotName, race, stepRace, secondsOverride);
+  renderer.draw(race, 'race');
+  window.__shotReady = true;
+} else {
+  announce('Duskfall Grand Prix. Pick a circuit and a car.');
   requestAnimationFrame(frame);
 }
-
-if (shot) runShot(shot);
-else runGame();

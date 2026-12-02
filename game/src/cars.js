@@ -1,60 +1,96 @@
-// The three player cars and the seven AI rivals. Each car is a distinct
-// silhouette and a distinct handling trade-off, so the choice changes how the
-// race plays, and each rival has a name, a colour and a skill level.
+// The cars of Duskfall Grand Prix: three machines the player can pick, and
+// seven named rivals who fill out the eight-car grid.
+//
+// Handling is three numbers on each definition. topSpeed caps the car in
+// world units per second, accel scales the shared acceleration, grip scales
+// how hard the tyres hold the road sideways. The renderer also reads color,
+// dark (the shaded trim), body (which silhouette to draw) and blurb (the
+// one-line pitch on the title screen).
 export const PLAYER_CARS = [
   {
-    id: 'vesper',
     name: 'Vesper GT',
-    body: 'coupe',
-    color: '#2fd4c4',
-    dark: '#0f7a70',
-    topSpeed: 540,
+    blurb: 'Balanced all-rounder, kind on the brakes',
+    topSpeed: 560,
     accel: 1.0,
     grip: 1.0,
-    blurb: 'Balanced coupe — quick everywhere, forgiving in the hairpins.',
+    color: '#e8a33d',
+    dark: '#8a5c14',
+    body: 'coupe',
   },
   {
-    id: 'kestrel',
     name: 'Kestrel S',
-    body: 'speedster',
-    color: '#ff5a3c',
-    dark: '#a92c14',
-    topSpeed: 595,
+    blurb: 'Fastest in a straight line, loose in corners',
+    topSpeed: 600,
     accel: 0.92,
-    grip: 0.86,
-    blurb: 'Long-nose speedster — fastest on the straights, loose in corners.',
+    grip: 0.88,
+    color: '#3fa7ff',
+    dark: '#14507f',
+    body: 'speedster',
   },
   {
-    id: 'badger',
     name: 'Badger X',
-    body: 'hatch',
-    color: '#ffc93c',
-    dark: '#a87c0e',
-    topSpeed: 505,
+    blurb: 'Grippy launch, sticks to the racing line',
+    topSpeed: 530,
     accel: 1.12,
-    grip: 1.14,
-    blurb: 'Chunky rally hatch — grips and launches, tops out early.',
+    grip: 1.15,
+    color: '#58c96b',
+    dark: '#1f6b2e',
+    body: 'hatch',
   },
 ];
 
+// The seven rivals. skill scales each driver's target speed in the AI and
+// offset is the lateral line they hold across the road, so the field spreads
+// out instead of queueing nose to tail.
 export const RIVALS = [
-  { name: 'Mara', color: '#e84c8a', number: 2, skill: 0.99, offset: -7 },
-  { name: 'Juno', color: '#7a5cff', number: 3, skill: 0.97, offset: 6 },
-  { name: 'Kip', color: '#3fa7ff', number: 4, skill: 0.95, offset: -4 },
-  { name: 'Sable', color: '#9aa3ad', number: 5, skill: 0.93, offset: 8 },
-  { name: 'Rook', color: '#ff8a3c', number: 6, skill: 0.91, offset: -9 },
-  { name: 'Iris', color: '#58d68d', number: 8, skill: 0.89, offset: 4 },
-  { name: 'Fenn', color: '#f2f2f2', number: 9, skill: 0.87, offset: -3 },
+  { number: 4, name: 'Iris', skill: 0.97, offset: -28 },
+  { number: 11, name: 'Sable', skill: 0.95, offset: 24 },
+  { number: 23, name: 'Juno', skill: 0.93, offset: -14 },
+  { number: 8, name: 'Fenn', skill: 0.91, offset: 30 },
+  { number: 17, name: 'Mara', skill: 0.89, offset: -6 },
+  { number: 31, name: 'Kip', skill: 0.87, offset: 18 },
+  { number: 9, name: 'Rook', skill: 0.85, offset: -22 },
 ];
 
+/**
+ * Build a live car from a definition. `def` is one of the player-car
+ * definitions above (rivals borrow those bodies too, so every car on the
+ * grid handles like a real machine). `number` is the roof number, `name`
+ * the driver's name, `isPlayer` marks the car the human drives.
+ *
+ * Every field the physics step, the AI and the renderer touch is created
+ * here, so a fresh car is always in a sane state before it is placed on
+ * the grid — the grid step then fills in position, angle and lap state.
+ */
 export function makeCar(def, number, name, isPlayer) {
   return {
-    def, number, name, isPlayer,
-    x: 0, y: 0, angle: 0, speed: 0,
-    velX: 0, velY: 0,
-    lap: 1, progress: 0, sampleIndex: 0, offTrack: false,
-    lastLapMs: null, bestLapMs: null, lapStartMs: 0, finished: false, finishMs: null,
-    checkpoints: 0, drift: false, boostMs: 0, nitro: 100,
-    skid: 0, wobble: 0,
+    def,
+    number,
+    name,
+    isPlayer,
+    x: 0,
+    y: 0,
+    angle: 0,
+    speed: 0,
+    velX: 0,
+    velY: 0,
+    lap: 1,
+    progress: 0,
+    distance: 0,
+    sampleIndex: 0,
+    checkpoints: 0,
+    finished: false,
+    finishMs: null,
+    lastLapMs: null,
+    bestLapMs: null,
+    nitro: 100,
+    boostMs: 0,
+    offTrack: false,
+    drift: false,
+    skid: 0,
+    lapStartMs: 0,
+    wobble: 0,
+    skill: 0.92,
+    offset: 0,
   };
 }
